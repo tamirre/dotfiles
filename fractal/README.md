@@ -8,5 +8,5 @@
 And check with lsusb if the fractal axe fx entry shows 2466:8003. If yes it is 
 registered.
 4. To make it register on connection/boot change the udev rule in /etc/udev/rules.d/55-fractalaudio.rules to:
-ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="2466", ATTR{idProduct}=="0003", RUN+="/usr/bin/fxload -t fx2 -I /usr/share/usb/FractalAudio/axefx2/axefx2load.hex -d $env{DEVNAME}"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="2466", ATTR{idProduct}=="0003", RUN+="/usr/bin/fxload -t fx2 -I /usr/share/usb/FractalAudio/axefx2/axefx2load.hex -d 2466:0003"
 5. Install the axe-edit.exe via lutris and run with wine
