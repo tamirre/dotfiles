@@ -35,6 +35,9 @@
 #battery {
     /* font-size: 25px; */
 }
+#wireplumber.muted {
+    color: #e53935;
+}
 #backlight,
 #language,
 #network,
