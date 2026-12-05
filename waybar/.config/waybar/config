@@ -4,7 +4,7 @@
     "height": 29,
     "spacing": 5,
 
-    "modules-left": ["hyprland/workspaces", "cpu", "memory", "temperature"],
+    "modules-left": ["hyprland/workspaces", "cpu", "memory", "temperature", "custom/claude"],
     "modules-center": ["custom/user"],
     "modules-right": ["wireplumber", "battery", "network", "bluetooth", "clock"],
 
@@ -24,6 +24,13 @@
             "4": [],
             "5": [],
         }
+    },
+
+    "custom/claude": {
+        "exec": "~/.config/waybar/scripts/claude-usage.sh",
+        "return-type": "json",
+        "interval": 300,
+        "format": "{}"
     },
 
     "custom/user": {
