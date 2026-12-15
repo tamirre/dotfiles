@@ -54,8 +54,17 @@
     "battery": {
         "bat": "BAT0",
         "interval": 60,
+        "states": {
+            "partial": 99,
+            "warning": 30,
+            "critical": 15
+        },
         "format": "{icon} {capacity}% ",
+        "format-charging": "\udb80\udc84 {capacity}% ",
+        "format-plugged": "\udb81\udea5 {capacity}% ",
+        "format-full": "\uf240 {capacity}% ",
         "format-icons": ["\uf244", "\uf243", "\uf242", "\uf241", "\uf240"],
+        "tooltip-format": "{timeTo} ({power:.1f}W)",
     },
 
     "backlight": {

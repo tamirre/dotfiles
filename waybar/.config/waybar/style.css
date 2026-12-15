@@ -48,3 +48,20 @@
 #tray {
     padding-right: 1em 
 }
+
+/* Battery */
+#battery.charging,
+#battery.plugged {
+    color: #fdd835;
+}
+/* Green at 100% whatever the status ("partial" covers 31-99%, warning/critical below) */
+#battery.full,
+#battery:not(.partial):not(.warning):not(.critical) {
+    color: #43a047;
+}
+#battery.warning:not(.charging) {
+    color: #fb8c00;
+}
+#battery.critical:not(.charging) {
+    color: #e53935;
+}
