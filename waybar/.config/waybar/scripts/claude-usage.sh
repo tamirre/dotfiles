@@ -5,13 +5,13 @@
 CREDS="$HOME/.claude/.credentials.json"
 token=$(jq -r '.claudeAiOauth.accessToken // empty' "$CREDS" 2>/dev/null)
 if [[ -z $token ]]; then
-  echo '{"text":"󰚩 --","tooltip":"No Claude Code login found","class":"error"}'; exit 0
+  echo '{"text":""}'; exit 0  # unknown: empty text hides the module
 fi
 
 resp=$(curl -sf --max-time 10 https://api.anthropic.com/api/oauth/usage \
   -H "Authorization: Bearer $token" \
   -H "anthropic-beta: oauth-2025-04-20") || {
-  echo '{"text":"󰚩 ?","tooltip":"Usage request failed (token expired? run claude once)","class":"error"}'; exit 0
+  echo '{"text":""}'; exit 0
 }
 
 jq -c '
@@ -22,6 +22,7 @@ jq -c '
       | [60928 + .] | implode) | join("")
     | "<span font_family=\"SauceCodePro Nerd Font Mono\" size=\"small\" rise=\"1pt\">\(.)</span>";
   def when: if . then (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601 | strflocaltime("%a %H:%M")) else "-" end;
+  if .five_hour.utilization == null then {text: ""} else
   (.five_hour.utilization | pct) as $s |
   (.seven_day.utilization | pct) as $w |
   {
@@ -29,4 +30,4 @@ jq -c '
     percentage: $s,
     tooltip: "5h session: \($s)% (resets \(.five_hour.resets_at | when))\nWeekly:     \($w)% (resets \(.seven_day.resets_at | when))",
     class: (if $s >= 90 then "critical" elif $s >= 70 then "warning" else "normal" end)
-  }' <<<"$resp"
+  } end' <<<"$resp" 2>/dev/null || echo '{"text":""}'
