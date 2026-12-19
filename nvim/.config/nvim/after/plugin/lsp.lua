@@ -14,6 +14,198 @@ lspconfig_defaults.capabilities = vim.tbl_deep_extend(
     require('cmp_nvim_lsp').default_capabilities()
 )
 
+-- Peek the definition under the cursor in a floating window without jumping.
+-- The float shows the real buffer, so LSP mappings work in it (and edits are
+-- edits to the real file). Peeking again from inside reuses the same frame, with
+-- <C-o>/<C-i> to go back and forth. q, <Esc> or <C-c> closes it, Enter opens the
+-- file in the original window, and moving to a normal window closes it too.
+local function is_peek(win)
+    return vim.api.nvim_win_is_valid(win) and vim.w[win].peek_parent ~= nil
+end
+
+local function close_peek()
+    local win = vim.api.nvim_get_current_win()
+    if not is_peek(win) then return end
+    local parent = vim.w[win].peek_parent
+    if vim.api.nvim_win_is_valid(parent) then
+        vim.api.nvim_set_current_win(parent)
+    end
+    vim.api.nvim_win_close(win, false)
+end
+
+-- Open the peeked file at the cursor in the window the peek came from
+local function jump_to_peek()
+    local win = vim.api.nvim_get_current_win()
+    if not is_peek(win) then return end
+    local buf = vim.api.nvim_get_current_buf()
+    local pos = vim.api.nvim_win_get_cursor(win)
+    local parent = vim.w[win].peek_parent
+    if not vim.api.nvim_win_is_valid(parent) then return end
+    close_peek()
+    vim.cmd("normal! m'") -- so <C-o> returns here
+    vim.bo[buf].buflisted = true
+    vim.api.nvim_win_set_buf(parent, buf)
+    vim.api.nvim_win_set_cursor(parent, pos)
+    vim.cmd('normal! zz')
+end
+
+local function update_peek_title()
+    local win = vim.api.nvim_get_current_win()
+    if not is_peek(win) then return end
+    vim.api.nvim_win_set_config(win, {
+        title = string.format(' %s:%d ', vim.fn.expand('%:~:.'), vim.fn.line('.')),
+    })
+end
+
+local peek_group = vim.api.nvim_create_augroup('peek_definition', { clear = true })
+
+vim.api.nvim_create_autocmd('WinEnter', {
+    group = peek_group,
+    desc = 'Close the peek window when moving to a normal window',
+    callback = vim.schedule_wrap(function()
+        if vim.api.nvim_win_get_config(0).relative ~= '' then return end
+        for _, win in ipairs(vim.api.nvim_list_wins()) do
+            if is_peek(win) then vim.api.nvim_win_close(win, false) end
+        end
+    end),
+})
+
+vim.api.nvim_create_autocmd({ 'BufEnter', 'CursorMoved' }, {
+    group = peek_group,
+    desc = 'Keep the peek window title in sync while navigating',
+    callback = update_peek_title,
+})
+
+-- Only act inside a peek window; elsewhere the keys keep their normal meaning
+local function peek_map(key, action, desc, fallback)
+    vim.keymap.set('n', key, function()
+        if is_peek(vim.api.nvim_get_current_win()) then
+            vim.schedule(action)
+            return ''
+        end
+        return fallback or key
+    end, { expr = true, desc = desc })
+end
+peek_map('q', close_peek, 'Close peek window / record macro')
+-- fallback keeps the <Esc> mapping from set.lua
+peek_map('<Esc>', close_peek, 'Close peek window / clear search highlight', '<cmd>noh<CR><Esc>')
+peek_map('<C-c>', close_peek, 'Close peek window')
+peek_map('<CR>', jump_to_peek, 'Open peeked file / next line')
+
+-- Open the frame on whichever side of the cursor has more room
+local function open_peek_window(buf)
+    local parent = vim.api.nvim_get_current_win()
+    local row = vim.fn.screenrow()
+    local above, below = row - 1, vim.o.lines - vim.o.cmdheight - row - 1
+    local up = above > below
+    local win = vim.api.nvim_open_win(buf, true, {
+        relative = 'cursor',
+        anchor = up and 'SW' or 'NW',
+        row = up and 0 or 1,
+        col = 0,
+        width = math.max(1, math.min(120, vim.o.columns - 4)),
+        height = math.max(1, math.min(25, math.max(above, below) - 2)),
+        border = 'rounded',
+    })
+    vim.w[win].peek_parent = parent
+    vim.cmd('clearjumps') -- don't let <C-o> walk into the parent's history
+    return win
+end
+
+-- Run on_choice with the only item, or let the user pick from a small list at
+-- the cursor when there are several
+local function pick_location(items, title, on_choice)
+    if #items == 1 then return on_choice(items[1]) end
+    local actions = require('telescope.actions')
+    local opts = require('telescope.themes').get_cursor({
+        previewer = false,
+        layout_config = { width = 80, height = math.min(#items, 10) + 4 },
+    })
+    require('telescope.pickers').new(opts, {
+        prompt_title = title,
+        finder = require('telescope.finders').new_table({
+            results = items,
+            entry_maker = function(item)
+                local text = string.format('%s:%d  %s',
+                    vim.fn.fnamemodify(item.filename, ':t'), item.lnum, vim.trim(item.text))
+                return { value = item, display = text, ordinal = text }
+            end,
+        }),
+        sorter = require('telescope.config').values.generic_sorter(opts),
+        attach_mappings = function(prompt_bufnr)
+            actions.select_default:replace(function()
+                local entry = require('telescope.actions.state').get_selected_entry()
+                actions.close(prompt_bufnr)
+                -- wait until the picker is gone and insert mode has ended
+                if entry then vim.schedule(function() on_choice(entry.value) end) end
+            end)
+            return true
+        end,
+    }):find()
+end
+
+local function show_peek(item)
+    local buf = vim.fn.bufadd(item.filename)
+    vim.fn.bufload(buf)
+
+    local win = vim.api.nvim_get_current_win()
+    if is_peek(win) then
+        vim.cmd("normal! m'")
+        vim.api.nvim_win_set_buf(win, buf)
+    else
+        win = open_peek_window(buf)
+    end
+    vim.api.nvim_win_set_cursor(win, { item.lnum, item.col - 1 })
+    vim.cmd('normal! zt')
+    update_peek_title()
+end
+
+local function peek_definition()
+    vim.lsp.buf.definition({
+        on_list = function(list)
+            pick_location(list.items, 'Peek definition', show_peek)
+        end,
+    })
+end
+
+-- Go to the definition, or to the declaration when already on the definition.
+-- Some servers (clangd) toggle by themselves, others return the same spot again.
+local function goto_definition()
+    local file = vim.api.nvim_buf_get_name(0)
+    local pos = vim.api.nvim_win_get_cursor(0)
+    local lnum, col = pos[1], pos[2] + 1
+
+    -- Jump to the results other than the symbol under the cursor, if any
+    local function jump(list)
+        local items = vim.tbl_filter(function(item)
+            return not (item.filename == file and item.lnum == lnum
+                and col >= item.col and col < (item.end_col or item.col + 1))
+        end, list.items)
+        if #items == 0 then return false end
+        pick_location(items, 'Go to', function(item)
+            local buf = vim.fn.bufadd(item.filename)
+            vim.fn.bufload(buf)
+            vim.bo[buf].buflisted = true
+            vim.cmd("normal! m'") -- so <C-o> returns here
+            vim.api.nvim_win_set_buf(0, buf)
+            vim.api.nvim_win_set_cursor(0, { item.lnum, item.col - 1 })
+            vim.cmd('normal! zvzz')
+        end)
+        return true
+    end
+
+    vim.lsp.buf.definition({
+        on_list = function(list)
+            if jump(list) then return end
+            vim.lsp.buf.declaration({
+                on_list = function(decls)
+                    if not jump(decls) then vim.notify('No separate declaration') end
+                end,
+            })
+        end,
+    })
+end
+
 -- This is where you enable features that only work
 -- if there is a language server active in the file
 vim.api.nvim_create_autocmd('LspAttach', {
@@ -26,6 +218,12 @@ vim.api.nvim_create_autocmd('LspAttach', {
         vim.keymap.set('n', 'gi', '<cmd>lua vim.lsp.buf.implementation()<cr>', opts)
         vim.keymap.set('n', 'go', '<cmd>lua vim.lsp.buf.type_definition()<cr>', opts)
         vim.keymap.set('n', 'gr', '<cmd>lua vim.lsp.buf.references()<cr>', opts)
+        vim.keymap.set('n', '<leader>gd', goto_definition, { buffer = event.buf, desc = 'Go to definition / declaration' })
+        vim.keymap.set('n', '<leader>gp', peek_definition, { buffer = event.buf, desc = 'Peek definition' })
+        vim.keymap.set('n', '<leader>fr', function()
+            -- 'never': show the picker even when there is only one reference
+            require('telescope.builtin').lsp_references({ jump_type = 'never' })
+        end, { buffer = event.buf, desc = 'Telescope LSP references' })
         vim.keymap.set('n', 'gs', '<cmd>lua vim.lsp.buf.signature_help()<cr>', opts)
         vim.keymap.set('n', '<F2>', '<cmd>lua vim.lsp.buf.rename()<cr>', opts)
         vim.keymap.set({'n', 'x'}, '<F3>', '<cmd>lua vim.lsp.buf.format({async = true})<cr>', opts)
@@ -64,5 +262,15 @@ cmp.setup({
             vim.snippet.expand(args.body)
         end,
     },
-    mapping = cmp.mapping.preset.insert({}),
+    mapping = cmp.mapping.preset.insert({
+        -- Accept the selected entry, or the first one if none is selected.
+        -- With the menu closed, Tab falls through to supermaven.
+        ['<Tab>'] = cmp.mapping(function(fallback)
+            if cmp.visible() then
+                cmp.confirm({ select = true })
+            else
+                fallback()
+            end
+        end, { 'i' }),
+    }),
 })

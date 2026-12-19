@@ -6,7 +6,12 @@
   "enabledPlugins": {
     "clangd-lsp@claude-plugins-official": true
   },
+  "askUserQuestionTimeout": "never",
   "theme": "dark",
+  "preferredNotifChannel": "auto",
+  "remoteControlAtStartup": true,
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
   "hooks": {
     "SessionStart": [
       {
