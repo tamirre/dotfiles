@@ -14,6 +14,13 @@ lspconfig_defaults.capabilities = vim.tbl_deep_extend(
     require('cmp_nvim_lsp').default_capabilities()
 )
 
+-- Show the function signature while typing its arguments
+require('lsp_signature').setup({
+    hint_enable = false,                   -- no inline virtual text, just the popup
+    floating_window_above_cur_line = true, -- stay clear of the cmp menu
+    handler_opts = { border = 'rounded' },
+})
+
 -- Peek the definition under the cursor in a floating window without jumping.
 -- The float shows the real buffer, so LSP mappings work in it (and edits are
 -- edits to the real file). Peeking again from inside reuses the same frame, with

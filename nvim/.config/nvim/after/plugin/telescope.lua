@@ -8,8 +8,18 @@ vim.keymap.set('n', '<leader>fb', builtin.buffers, { desc = 'Telescope buffers' 
 require('telescope').setup{
     defaults = {
         mappings = {
-            i = { ["<C-j>"] = actions.move_selection_next, ["<C-k>"] = actions.move_selection_previous },
-            n = { ["<C-j>"] = actions.move_selection_next, ["<C-k>"] = actions.move_selection_previous },
+            -- <Esc> and <C-c> close the picker right away instead of switching to normal mode first
+            i = {
+                ["<C-j>"] = actions.move_selection_next,
+                ["<C-k>"] = actions.move_selection_previous,
+                ["<Esc>"] = actions.close,
+                ["<C-c>"] = actions.close,
+            },
+            n = {
+                ["<C-j>"] = actions.move_selection_next,
+                ["<C-k>"] = actions.move_selection_previous,
+                ["<C-c>"] = actions.close,
+            },
         },
         file_ignore_patterns = {
             "%.jpg", "%.jpeg", "%.png", "%.gif",  -- ignore image files
