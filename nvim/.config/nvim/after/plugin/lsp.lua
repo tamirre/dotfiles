@@ -270,6 +270,9 @@ cmp.setup({
         end,
     },
     mapping = cmp.mapping.preset.insert({
+        -- Accept the selected entry (like <C-y>). If none is selected, Enter
+        -- inserts a normal newline.
+        ['<CR>'] = cmp.mapping.confirm({ select = false }),
         -- Accept the selected entry, or the first one if none is selected.
         -- With the menu closed, Tab falls through to supermaven.
         ['<Tab>'] = cmp.mapping(function(fallback)
