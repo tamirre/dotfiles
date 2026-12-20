@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Claude Code status line:
-user@host  dir │ model │ ctx bar 4% 39.3k/1.00M │ 5h bar 66% reset 14:00 │ 7d bar 43% reset Fri 10:00
+user@host  dir │ model │ ctx 4% 39.3k/1.00M │ 5h 66% reset 14:00 │ 7d 43% reset Fri 10:00
 Icons are Nerd Font Octicons (needs a Nerd Font in the terminal).
 """
 import getpass, json, os, socket, sys, time
@@ -23,7 +23,6 @@ MAGENTA = rgb("#d3869b")  # purple
 GREEN = rgb("#b8bb26")
 YELLOW = rgb("#fabd2f")
 RED = rgb("#fb4934")
-EMPTY = rgb("#504945")    # bg2, unfilled bar segments
 
 def c(color, text):
     return f"{color}{text}{RESET}"
@@ -39,10 +38,6 @@ def ic(glyph):
 def level(pct):
     """Green under 50%, yellow under 80%, red above."""
     return GREEN if pct < 50 else YELLOW if pct < 80 else RED
-
-def bar(pct, width=8):
-    filled = max(0, min(width, round(pct * width / 100)))
-    return c(level(pct), "▰" * filled) + c(EMPTY, "▱" * (width - filled))
 
 def k(n):
     return f"{n/1_000_000:.2f}M" if n >= 1_000_000 else f"{n/1000:.1f}k"
@@ -66,7 +61,7 @@ if isinstance(cur, dict):
     used = sum(cur.get(x) or 0 for x in (
         "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     pct = used * 100 / size
-    parts.append(f"{ic(I_CTX)} {bar(pct)} {c(level(pct), f'{pct:.0f}%')} {c(DIM, f'{k(used)}/{k(size)}')}")
+    parts.append(f"{ic(I_CTX)} {c(level(pct), f'{pct:.0f}%')} {c(DIM, f'{k(used)}/{k(size)}')}")
 else:
     parts.append(f"{ic(I_CTX)} {c(DIM, '--')}")
 
@@ -78,7 +73,7 @@ for key, icon, label, fmt in (("five_hour", I_5H, "5h", "%H:%M"),
     if not isinstance(r, dict) or r.get("used_percentage") is None:
         continue
     pct = r["used_percentage"]
-    s = f"{ic(icon)} {c(DIM, label)} {bar(pct)} {c(level(pct), f'{pct:.0f}%')}"
+    s = f"{ic(icon)} {c(DIM, label)} {c(level(pct), f'{pct:.0f}%')}"
     if r.get("resets_at"):
         s += c(DIM, f" {I_RESET} " + time.strftime(fmt, time.localtime(r["resets_at"])))
     parts.append(s)

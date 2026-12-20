@@ -66,6 +66,9 @@ vim.cmd("highlight DiffChange guibg=#3f3f1e guifg=#ffffa8")
 -- Brighter yellow for changed text
 vim.cmd("highlight DiffText   guibg=#5f5f00 guifg=#ffff00 gui=bold")
 
+-- Don't mark { } inside parentheses as errors, e.g. f((Vector3){0, 1, 0})
+vim.g.c_no_curly_error = 1
+
 vim.g.fortran_free_source = 1
 vim.g.fortran_fixed_source = 0
 

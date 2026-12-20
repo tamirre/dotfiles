@@ -119,36 +119,70 @@ local function open_peek_window(buf)
     return win
 end
 
--- Run on_choice with the only item, or let the user pick from a small list at
--- the cursor when there are several
+-- Run on_choice with the only item, or let the user pick from a menu at the
+-- cursor that looks like the completion menu. j/k, arrows or <C-n>/<C-p> move,
+-- Enter, Tab or <C-y> accept, and q, <Esc> or <C-c> cancel.
 local function pick_location(items, title, on_choice)
+    if #items == 0 then return end
     if #items == 1 then return on_choice(items[1]) end
-    local actions = require('telescope.actions')
-    local opts = require('telescope.themes').get_cursor({
-        previewer = false,
-        layout_config = { width = 80, height = math.min(#items, 10) + 4 },
+
+    local lines, width = {}, vim.fn.strdisplaywidth(title) + 2
+    for i, item in ipairs(items) do
+        lines[i] = string.format(' %s:%d  %s ',
+            vim.fn.fnamemodify(item.filename, ':t'), item.lnum, vim.trim(item.text):gsub('%s+', ' '))
+        width = math.max(width, vim.fn.strdisplaywidth(lines[i]))
+    end
+
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].modifiable = false
+    vim.bo[buf].bufhidden = 'wipe'
+
+    local parent = vim.api.nvim_get_current_win()
+    local row = vim.fn.screenrow()
+    local above, below = row - 1, vim.o.lines - vim.o.cmdheight - row - 1
+    local up = below < #items + 2 and above > below
+    local win = vim.api.nvim_open_win(buf, true, {
+        relative = 'cursor',
+        anchor = up and 'SW' or 'NW',
+        row = up and 0 or 1,
+        col = 0,
+        width = math.max(1, math.min(width, vim.o.columns - 4)),
+        height = math.max(1, math.min(#items, 10, math.max(above, below) - 2)),
+        style = 'minimal',
+        border = 'rounded',
+        title = ' ' .. title .. ' ',
     })
-    require('telescope.pickers').new(opts, {
-        prompt_title = title,
-        finder = require('telescope.finders').new_table({
-            results = items,
-            entry_maker = function(item)
-                local text = string.format('%s:%d  %s',
-                    vim.fn.fnamemodify(item.filename, ':t'), item.lnum, vim.trim(item.text))
-                return { value = item, display = text, ordinal = text }
-            end,
-        }),
-        sorter = require('telescope.config').values.generic_sorter(opts),
-        attach_mappings = function(prompt_bufnr)
-            actions.select_default:replace(function()
-                local entry = require('telescope.actions.state').get_selected_entry()
-                actions.close(prompt_bufnr)
-                -- wait until the picker is gone and insert mode has ended
-                if entry then vim.schedule(function() on_choice(entry.value) end) end
-            end)
-            return true
-        end,
-    }):find()
+    vim.wo[win].wrap = false
+    vim.wo[win].cursorline = true
+    vim.wo[win].winhighlight = 'Normal:Pmenu,NormalFloat:Pmenu,CursorLine:PmenuSel'
+
+    local function close()
+        if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
+    end
+    local function accept()
+        local item = items[vim.api.nvim_win_get_cursor(win)[1]]
+        if vim.api.nvim_win_is_valid(parent) then vim.api.nvim_set_current_win(parent) end
+        close()
+        on_choice(item)
+    end
+    local function map(keys, action)
+        for _, key in ipairs(keys) do
+            vim.keymap.set('n', key, action, { buffer = buf, nowait = true })
+        end
+    end
+    map({ '<CR>', '<Tab>', '<C-y>' }, accept)
+    map({ 'q', '<Esc>', '<C-c>' }, function()
+        if vim.api.nvim_win_is_valid(parent) then vim.api.nvim_set_current_win(parent) end
+        close()
+    end)
+    map({ '<C-n>' }, 'j')
+    map({ '<C-p>' }, 'k')
+    vim.api.nvim_create_autocmd('WinLeave', {
+        buffer = buf,
+        once = true,
+        callback = vim.schedule_wrap(close),
+    })
 end
 
 local function show_peek(item)
@@ -215,28 +249,39 @@ end
 
 -- This is where you enable features that only work
 -- if there is a language server active in the file
+local function set_lsp_keymaps(event)
+    local opts = {buffer = event.buf}
+    vim.keymap.set('n', 'K', '<cmd>lua vim.lsp.buf.hover()<cr>', opts)
+    vim.keymap.set('n', 'gd', '<cmd>lua vim.lsp.buf.definition()<cr>', opts)
+    vim.keymap.set('n', 'gD', '<cmd>lua vim.lsp.buf.declaration()<cr>', opts)
+    vim.keymap.set('n', 'gi', '<cmd>lua vim.lsp.buf.implementation()<cr>', opts)
+    vim.keymap.set('n', 'go', '<cmd>lua vim.lsp.buf.type_definition()<cr>', opts)
+    vim.keymap.set('n', 'gr', '<cmd>lua vim.lsp.buf.references()<cr>', opts)
+    vim.keymap.set('n', '<leader>gd', goto_definition, { buffer = event.buf, desc = 'Go to definition / declaration' })
+    vim.keymap.set('n', '<leader>gp', peek_definition, { buffer = event.buf, desc = 'Peek definition' })
+    vim.keymap.set('n', '<leader>gh', '<cmd>LspClangdSwitchSourceHeader<cr>', { buffer = event.buf, desc = 'Switch source/header' })
+    vim.keymap.set('n', '<leader>fr', function()
+        -- 'never': show the picker even when there is only one reference
+        require('telescope.builtin').lsp_references({ jump_type = 'never' })
+    end, { buffer = event.buf, desc = 'Telescope LSP references' })
+    vim.keymap.set('n', 'gs', '<cmd>lua vim.lsp.buf.signature_help()<cr>', opts)
+    vim.keymap.set('n', '<F2>', '<cmd>lua vim.lsp.buf.rename()<cr>', opts)
+    vim.keymap.set({'n', 'x'}, '<F3>', '<cmd>lua vim.lsp.buf.format({async = true})<cr>', opts)
+    vim.keymap.set('n', '<F4>', '<cmd>lua vim.lsp.buf.code_action()<cr>', opts)
+end
+
 vim.api.nvim_create_autocmd('LspAttach', {
+    group = vim.api.nvim_create_augroup('lsp_keymaps', { clear = true }),
     desc = 'LSP actions',
-    callback = function(event)
-        local opts = {buffer = event.buf}
-        vim.keymap.set('n', 'K', '<cmd>lua vim.lsp.buf.hover()<cr>', opts)
-        vim.keymap.set('n', 'gd', '<cmd>lua vim.lsp.buf.definition()<cr>', opts)
-        vim.keymap.set('n', 'gD', '<cmd>lua vim.lsp.buf.declaration()<cr>', opts)
-        vim.keymap.set('n', 'gi', '<cmd>lua vim.lsp.buf.implementation()<cr>', opts)
-        vim.keymap.set('n', 'go', '<cmd>lua vim.lsp.buf.type_definition()<cr>', opts)
-        vim.keymap.set('n', 'gr', '<cmd>lua vim.lsp.buf.references()<cr>', opts)
-        vim.keymap.set('n', '<leader>gd', goto_definition, { buffer = event.buf, desc = 'Go to definition / declaration' })
-        vim.keymap.set('n', '<leader>gp', peek_definition, { buffer = event.buf, desc = 'Peek definition' })
-        vim.keymap.set('n', '<leader>fr', function()
-            -- 'never': show the picker even when there is only one reference
-            require('telescope.builtin').lsp_references({ jump_type = 'never' })
-        end, { buffer = event.buf, desc = 'Telescope LSP references' })
-        vim.keymap.set('n', 'gs', '<cmd>lua vim.lsp.buf.signature_help()<cr>', opts)
-        vim.keymap.set('n', '<F2>', '<cmd>lua vim.lsp.buf.rename()<cr>', opts)
-        vim.keymap.set({'n', 'x'}, '<F3>', '<cmd>lua vim.lsp.buf.format({async = true})<cr>', opts)
-        vim.keymap.set('n', '<F4>', '<cmd>lua vim.lsp.buf.code_action()<cr>', opts)
-    end,
+    callback = set_lsp_keymaps,
 })
+-- Update buffers that are already attached when this file is sourced again
+for _, client in ipairs(vim.lsp.get_clients()) do
+    for buf in pairs(client.attached_buffers) do
+        set_lsp_keymaps({ buf = buf })
+    end
+end
+
 vim.keymap.set('n', 'gl', vim.diagnostic.open_float)
 vim.diagnostic.config({
     virtual_text = true,  -- or false if it's too cluttered
