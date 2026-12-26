@@ -31,6 +31,16 @@ require("lazy").setup({
         branch = "master", -- the default branch (main) is an incompatible rewrite
         build = ":TSUpdate",
     },
+    -- View images in buffers (needs kitty graphics and imagemagick)
+    {
+        "folke/snacks.nvim",
+        priority = 1000,
+        lazy = false,
+        opts = {
+            image = { enabled = true },
+        },
+    },
+
     "mbbill/undotree",
     { "theprimeagen/harpoon", branch = "master" },
 
