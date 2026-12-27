@@ -209,9 +209,47 @@ local function peek_definition()
     })
 end
 
+-- Find the symbol called `name` in the source file belonging to a header (or the
+-- other way round), and call on_done with its locations. Without a
+-- compile_commands.json clangd only knows the files that are open, and it parses
+-- .h files as C++, so it can't connect them to the definitions in a .c file.
+-- The file is loaded as a hidden buffer, which also lets clangd index it.
+local function find_in_counterpart(name, on_done)
+    local buf = vim.api.nvim_get_current_buf()
+    local client = vim.lsp.get_clients({ bufnr = buf, name = 'clangd' })[1]
+    if not client then return on_done({}) end
+
+    client:request('textDocument/switchSourceHeader', vim.lsp.util.make_text_document_params(buf),
+        function(err, uri)
+            if err or not uri or uri == '' then return on_done({}) end
+            local other = vim.uri_to_bufnr(uri)
+            if not pcall(vim.fn.bufload, other) then return on_done({}) end
+            vim.lsp.buf_attach_client(other, client.id)
+
+            -- Answered once clangd has parsed the file
+            client:request('textDocument/documentSymbol', { textDocument = { uri = uri } },
+                function(_, symbols)
+                    local locations = {}
+                    local function collect(list)
+                        for _, symbol in ipairs(list or {}) do
+                            -- Methods are called Class::method in a source file
+                            if symbol.name:match('[^:]+$') == name then
+                                table.insert(locations, { uri = uri, range = symbol.selectionRange })
+                            end
+                            collect(symbol.children)
+                        end
+                    end
+                    collect(symbols)
+                    on_done(vim.lsp.util.locations_to_items(locations, client.offset_encoding))
+                end, other)
+        end, buf)
+end
+
 -- Go to the definition, or to the declaration when already on the definition.
 -- Some servers (clangd) toggle by themselves, others return the same spot again.
 local function goto_definition()
+    local start_buf = vim.api.nvim_get_current_buf()
+    local name = vim.fn.expand('<cword>')
     local file = vim.api.nvim_buf_get_name(0)
     local pos = vim.api.nvim_win_get_cursor(0)
     local lnum, col = pos[1], pos[2] + 1
@@ -235,12 +273,28 @@ local function goto_definition()
         return true
     end
 
+    local function try_counterpart()
+        find_in_counterpart(name, function(items)
+            if vim.api.nvim_get_current_buf() ~= start_buf
+                or not vim.deep_equal(vim.api.nvim_win_get_cursor(0), pos) then
+                return -- the cursor moved on while waiting, don't jump anymore
+            end
+            -- clangd knows the file now, and is more exact than the name (overloads)
+            vim.lsp.buf.definition({
+                on_list = function(list)
+                    if jump(list) or jump({ items = items }) then return end
+                    vim.notify('No separate declaration or definition')
+                end,
+            })
+        end)
+    end
+
     vim.lsp.buf.definition({
         on_list = function(list)
             if jump(list) then return end
             vim.lsp.buf.declaration({
                 on_list = function(decls)
-                    if not jump(decls) then vim.notify('No separate declaration') end
+                    if not jump(decls) then try_counterpart() end
                 end,
             })
         end,
