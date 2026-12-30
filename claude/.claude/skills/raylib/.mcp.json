@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "raylib": {
+      "type": "http",
+      "url": "https://raylibcheatsheet.dev/mcp"
+    }
+  }
+}
