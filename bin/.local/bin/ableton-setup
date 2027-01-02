@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Apply the Wine fixes Ableton Live needs here. Run once after installing Live
+# and starting it once; running it again is safe.
+#
+#   ableton-setup [prefix]    default: ~/winePrefixes/abletonlive12intro
+#
+# - WineASIO: registered by full path, because wineasio-register skips the
+#   64-bit driver when there is no wine64 command.
+# - Decorated=N: stops Live and Hyprland fighting over the window position.
+# - MaxAudioThreads: one per physical core. Live's default made the demo choppy.
+set -euo pipefail
+export LC_ALL=C
+prefix=${1:-${ABLETON_PREFIX:-$HOME/winePrefixes/abletonlive12intro}}
+export WINEPREFIX=$prefix WINEDEBUG=-all
+
+driver=/usr/lib/wine/x86_64-unix/wineasio64.dll.so
+clsid='{48D0C522-BFCC-45CC-8B84-17F25F33E6E8}'
+asio='HKCU\Software\Wine\WineASIO'
+die() { echo "ableton-setup: $*" >&2; exit 1; }
+reg_set() { wine reg add "$1" "${@:2}" /f >/dev/null 2>&1 || die "could not write $1"; }
+
+command -v wine >/dev/null || die "wine is not installed"
+[ -f "$driver" ] || die "$driver is missing; install wineasio (AUR)"
+[ -f "$prefix/system.reg" ] || die "no Wine prefix at $prefix; install Live first"
+
+for pid in $(pgrep -f 'Ableton Live .*\.exe' || true); do
+    if tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qxF "WINEPREFIX=$prefix"; then
+        die "close Live first"
+    fi
+done
+
+mapfile -t exes < <(find "$prefix/drive_c/ProgramData/Ableton" -path '*/Program/Ableton Live *.exe' -printf '%f\n' 2>/dev/null | sort -u)
+[ "${#exes[@]}" -gt 0 ] || die "Live is not installed in $prefix"
+
+backup=$prefix/reg-backup-$(date +%Y%m%d-%H%M%S)
+mkdir "$backup"
+cp "$prefix/system.reg" "$prefix/user.reg" "$backup/"
+echo "Registry backup: $backup"
+
+wine regsvr32 /s "$driver" >/dev/null 2>&1 || die "WineASIO failed to register"
+reg_set "HKCR\\CLSID\\$clsid\\InProcServer32" /ve /t REG_SZ /d "Z:${driver//\//\\}"
+reg_set "$asio" /v 'Fixed buffersize' /t REG_DWORD /d 0
+# Keep a size already chosen with ableton-buffer.
+wine reg query "$asio" /v 'Preferred buffersize' >/dev/null 2>&1 ||
+    reg_set "$asio" /v 'Preferred buffersize' /t REG_DWORD /d 512
+echo "WineASIO: registered"
+
+for exe in "${exes[@]}"; do
+    reg_set "HKCU\\Software\\Wine\\AppDefaults\\$exe\\X11 Driver" /v Decorated /t REG_SZ /d N
+    echo "Window fix: $exe"
+done
+
+cores=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l)
+found=0
+for prefs in "$prefix"/drive_c/users/*/AppData/Roaming/Ableton/Live\ 12*/Preferences; do
+    [ -d "$prefs" ] && [ ! -L "$prefs" ] || continue
+    found=1
+    if grep -qs '^-MaxAudioThreads' "$prefs/Options.txt"; then
+        echo "Audio threads: already set in $prefs/Options.txt"
+    else
+        # A file without a final newline would swallow the new option.
+        [ ! -s "$prefs/Options.txt" ] || [ -z "$(tail -c1 "$prefs/Options.txt")" ] || printf '\r\n' >>"$prefs/Options.txt"
+        printf -- '-MaxAudioThreads=%d\r\n' "$cores" >>"$prefs/Options.txt"
+        echo "Audio threads: $cores"
+    fi
+done
+[ "$found" -eq 1 ] || echo "TODO: start Live once, close it, then run this again to set the audio threads"
+
+if [ "$(ulimit -l)" != unlimited ]; then
+    echo "TODO: Live will freeze on WineASIO until you can lock memory. Install realtime-privileges, then:"
+    echo "      sudo gpasswd -a $USER realtime    (and log out and back in)"
+fi
+echo "Done. In Live, choose Settings > Audio > ASIO > WineASIO, then run ableton-output."
