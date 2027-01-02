@@ -1,0 +1,3 @@
+#!/bin/sh
+# Start Axe-Edit through Lutris, detached from the terminal.
+setsid -f lutris lutris:rungame/axe-edit >/dev/null 2>&1
