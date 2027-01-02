@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Connect the default input (or the source given as $1) to Ableton Live's inputs
+# 1, 2, 3... and drop whatever else was wired there. WineASIO picks an input by
+# itself, often the laptop mic. Source names: pactl list short sources
+set -euo pipefail
+export LC_ALL=C
+die() { echo "ableton-input: $*" >&2; exit 1; }
+
+source=${1:-$(pactl get-default-source)}
+case $source in
+    # Opening a Bluetooth mic drops the headphones to phone-call quality.
+    bluez_*) die "'$source' is a Bluetooth mic; choose another input" ;;
+esac
+
+mapfile -t ins < <(pw-link -i | grep -E '^Ableton Live.*:in_[0-9]+$' | sort -V)
+[ "${#ins[@]}" -gt 0 ] || die "no running Live with ASIO audio found (is WineASIO selected?)"
+mapfile -t outs < <(pw-link -o | awk -v p="$source:capture_" 'index($0, p) == 1')
+[ "${#outs[@]}" -gt 0 ] || die "no input called '$source'"
+
+for i in "${!ins[@]}"; do
+    want=${outs[i]:-}
+    mapfile -t old < <(pw-link -l | awk -v p="${ins[i]}" '
+        /^[^ ]/ { on = ($0 == p); next }
+        on && sub(/^ *\|<- /, "") { print }')
+    linked=0
+    for port in "${old[@]}"; do
+        if [ "$port" = "$want" ]; then linked=1; else pw-link -d "$port" "${ins[i]}"; fi
+    done
+    [ -z "$want" ] || [ "$linked" -eq 1 ] || pw-link "$want" "${ins[i]}"
+done
+
+echo "Live now records from $source (${#outs[@]} channels)"

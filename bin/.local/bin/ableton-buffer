@@ -102,5 +102,7 @@ for pid in $(pgrep -f 'Ableton Live [0-9]+ [A-Za-z]+\.exe$'); do
 done
 
 echo "Buffer: $(describe "$size")"
-# It also rewires Live to the wrong output.
-"$(dirname "$(readlink -f "$0")")/ableton-output"
+# It also rewires Live to the wrong devices.
+here=$(dirname "$(readlink -f "$0")")
+"$here/ableton-output"
+"$here/ableton-input" || true
