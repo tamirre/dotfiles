@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Move Ableton Live's sound to the current default output, or to the sink given
+# as $1. WineASIO wires Live straight to one device and ignores the default, so
+# run this after starting Live, changing its audio settings or reconnecting
+# Bluetooth headphones. Sink names: pactl list short sinks
+set -euo pipefail
+export LC_ALL=C
+
+sink=${1:-$(pactl get-default-sink)}
+
+mapfile -t outs < <(pw-link -o | grep -E '^Ableton Live.*:out_[12]$' | sort)
+if [ "${#outs[@]}" -ne 2 ]; then
+    echo "ableton-output: no single running Live with ASIO audio found (is WineASIO selected?)" >&2
+    exit 1
+fi
+
+mapfile -t ins < <(pw-link -i | awk -v p="$sink:playback_" 'index($0, p) == 1' | head -n 2)
+if [ "${#ins[@]}" -ne 2 ]; then
+    echo "ableton-output: no stereo output called '$sink'" >&2
+    exit 1
+fi
+
+for i in 0 1; do
+    # Everything this channel is connected to now.
+    mapfile -t old < <(pw-link -l | awk -v o="${outs[i]}" '
+        /^[^ ]/ { on = ($0 == o); next }
+        on && sub(/^ *\|-> /, "") { print }')
+    linked=0
+    for port in "${old[@]}"; do
+        [ "$port" = "${ins[i]}" ] && linked=1
+    done
+    # Connect the new output before dropping the old ones.
+    [ "$linked" -eq 1 ] || pw-link "${outs[i]}" "${ins[i]}"
+    for port in "${old[@]}"; do
+        [ "$port" = "${ins[i]}" ] || pw-link -d "${outs[i]}" "$port"
+    done
+done
+
+# WineASIO sometimes wires one port too far after an audio restart (out_2/out_3
+# instead of out_1/out_2), so clear speaker links from the unused ports.
+pw-link -l | awk '
+    /^[^ ]/ { src = $0; next }
+    src ~ /^Ableton Live.*:out_[0-9]+$/ && src !~ /:out_[12]$/ &&
+        sub(/^ *\|-> /, "") && /^(alsa|bluez)_output\./ { print src "\t" $0 }' |
+while IFS=$'\t' read -r src dst; do
+    pw-link -d "$src" "$dst"
+done
+
+echo "Live now plays through $sink"
