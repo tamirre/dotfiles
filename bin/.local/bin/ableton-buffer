@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Show or set Ableton Live's audio buffer size without opening its settings.
+#
+#   ableton-buffer        show the current size
+#   ableton-buffer 512    set it (a power of two from 32 to 2048)
+#
+# WineASIO only reads its size when Live opens the driver, so this switches
+# Live's audio engine off and on (Ctrl+Alt+Shift+E). Live is focused for a
+# moment while that happens. If Live isn't running, the size applies next start.
+# Needs Hyprland, jq and mingw-w64-gcc (once, to build the key sender).
+set -euo pipefail
+export LC_ALL=C
+export WINEPREFIX=${ABLETON_PREFIX:-$HOME/winePrefixes/abletonlive12intro}
+export WINEDEBUG=-all
+
+key='HKCU\Software\Wine\WineASIO'
+value='Preferred buffersize'
+die() { echo "ableton-buffer: $*" >&2; exit 1; }
+
+current() {
+    local hex
+    hex=$(wine reg query "$key" /v "$value" 2>/dev/null | grep -o '0x[0-9a-fA-F]*') || die "no WineASIO settings in $WINEPREFIX"
+    echo $((hex))
+}
+describe() { awk -v n="$1" 'BEGIN { printf "%d samples (%.1f ms at 48 kHz)\n", n, n / 48 }'; }
+
+[ $# -le 1 ] || die "usage: ableton-buffer [size]"
+if [ $# -eq 0 ]; then
+    describe "$(current)"
+    exit
+fi
+
+size=$1
+case $size in
+    32|64|128|256|512|1024|2048) ;;
+    *) die "size must be 32, 64, 128, 256, 512, 1024 or 2048" ;;
+esac
+
+set_size() { wine reg add "$key" /v "$value" /t REG_DWORD /d "$size" /f >/dev/null 2>&1 || die "could not save the size"; }
+
+live=$(hyprctl clients -j | jq -r 'first(.[] | select((.class | test("^ableton live"; "i")) and (.title | test("Ableton Live [0-9]+"))) | .address) // empty')
+if [ -z "$live" ]; then
+    set_size
+    echo "Live isn't running. Next start: $(describe "$size")"
+    exit
+fi
+
+helper=${XDG_CACHE_HOME:-$HOME/.cache}/ableton-buffer/toggle-engine.exe
+if [ ! -s "$helper" ]; then
+    command -v x86_64-w64-mingw32-gcc >/dev/null || die "install mingw-w64-gcc first"
+    mkdir -p "${helper%/*}"
+    x86_64-w64-mingw32-gcc -x c - -o "$helper" -luser32 <<'C'
+#include <windows.h>
+static void key(WORD vk, DWORD flags)
+{
+    INPUT in = {0};
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = vk;
+    in.ki.wScan = MapVirtualKeyA(vk, 0);
+    in.ki.dwFlags = flags;
+    SendInput(1, &in, sizeof in);
+    Sleep(20);
+}
+int main(void)
+{
+    HWND live = FindWindowA("Ableton Live Window Class", NULL);
+    WORD keys[] = {VK_CONTROL, VK_MENU, VK_SHIFT, 'E'};
+    int i;
+    /* Never type into anything but Live's main window. */
+    if (!live || GetForegroundWindow() != live) return 1;
+    for (i = 0; i < 4; i++) key(keys[i], 0);
+    for (i = 3; i >= 0; i--) key(keys[i], KEYEVENTF_KEYUP);
+    return 0;
+}
+C
+fi
+
+running() { pw-link -o | grep -q '^Ableton Live.*:out_1$'; }
+wait_for() { local i; for i in $(seq 50); do "$@" && return 0; sleep 0.2; done; return 1; }
+stopped() { ! running; }
+toggle() { wine "$helper" >/dev/null 2>&1 || die "Live isn't accepting keys (is a dialog open?)"; }
+
+set_size
+previous=$(hyprctl activewindow -j | jq -r '.address // empty')
+restore() { [ -z "$previous" ] || hyprctl dispatch "hl.dsp.focus({ window = 'address:$previous' })" >/dev/null; }
+trap restore EXIT
+hyprctl dispatch "hl.dsp.focus({ window = 'address:$live' })" >/dev/null
+sleep 0.5
+
+if running; then
+    toggle
+    wait_for stopped || die "Live's audio didn't stop (is it using WineASIO?)"
+fi
+toggle
+wait_for running || die "Live's audio didn't start again; check Settings > Audio"
+sleep 1
+
+# Reopening the driver resets the worker threads to normal priority.
+for pid in $(pgrep -f 'Ableton Live [0-9]+ [A-Za-z]+\.exe$'); do
+    ps -L -o tid=,comm= -p "$pid" | awk '$2 == "AudioCalc" { print $1 }' |
+        while read -r tid; do chrt -f -p 75 "$tid" 2>/dev/null || true; done
+done
+
+echo "Buffer: $(describe "$size")"
+# It also rewires Live to the wrong output.
+"$(dirname "$(readlink -f "$0")")/ableton-output"
